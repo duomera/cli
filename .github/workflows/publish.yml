@@ -1,0 +1,67 @@
+# Makes a draft release public once its programs ran on the systems they're for. The draft is made by Duomera's own build
+# (its checksums with it); nothing is built here.
+name: publish
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The draft release's tag, such as v0.1.0"
+        required: true
+        type: string
+
+run-name: publish ${{ inputs.tag }}
+
+permissions:
+  contents: read
+
+concurrency: publish-${{ inputs.tag }}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  try:
+    strategy:
+      matrix:
+        include:
+          - { on: ubuntu-24.04, file: duomera-Linux-x86_64.tar.gz }
+          - { on: ubuntu-24.04-arm, file: duomera-Linux-aarch64.tar.gz }
+          - { on: macos-latest, file: duomera-Darwin-arm64.tar.gz }
+          - { on: macos-latest, file: duomera-Darwin-x86_64.tar.gz }
+          - { on: windows-latest, file: duomera-Windows-x86_64.zip }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 10
+    permissions:
+      contents: write # reads the draft, which only who may write sees
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: as it was built
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          gh release download "$TAG" --pattern "$FILE" --pattern SHA256SUMS
+          grep -F "$FILE" SHA256SUMS > mine
+          test "$(wc -l < mine)" -eq 1
+          if command -v sha256sum > /dev/null; then sha256sum --check mine; else shasum -a 256 --check mine; fi
+          case "$FILE" in *.zip) unzip -q "$FILE" ;; *) tar -xzf "$FILE" ;; esac
+          ls -l
+      - name: it runs, and speaks to Duomera
+        run: |
+          test "$(./duomera --version | tr -d '\r')" = "duomera ${TAG#v}"
+          ./duomera --help > /dev/null
+          # A token nobody has: refused by the real API, over TLS, is as far as a stranger gets.
+          said=$(DUOMERA_URL=https://paas.duomera.com DUOMERA_TOKEN=duomera_none ./duomera whoami 2>&1) && exit 1
+          echo "$said"
+          grep -q "the token was refused" <<< "$said"
+  publish:
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - run: gh release edit "$TAG" --draft=false --latest
