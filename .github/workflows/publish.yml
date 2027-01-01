@@ -24,6 +24,7 @@ env:
 jobs:
   try:
     strategy:
+      fail-fast: false # what works elsewhere is said too
       matrix:
         include:
           - { on: ubuntu-24.04, file: duomera-Linux-x86_64.tar.gz }
@@ -47,7 +48,11 @@ jobs:
           grep -F "$FILE" SHA256SUMS > mine
           test "$(wc -l < mine)" -eq 1
           if command -v sha256sum > /dev/null; then sha256sum --check mine; else shasum -a 256 --check mine; fi
-          case "$FILE" in *.zip) unzip -q "$FILE" ;; *) tar -xzf "$FILE" ;; esac
+          # (Windows as the docs say to do it there)
+          case "$FILE" in
+            *.zip) powershell -NoProfile -Command "Expand-Archive '$FILE' -DestinationPath ." ;;
+            *) tar -xzf "$FILE" ;;
+          esac
           ls -l
       - name: it runs, and speaks to Duomera
         run: |
